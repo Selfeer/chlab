@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json as jsonlib
 import os
-import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -25,6 +24,7 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
+from .core import cache as cache_module
 from .core import confine
 from .core import profiles as profiles_module
 from .core.cache import Cache
@@ -146,17 +146,20 @@ def cache_path() -> None:
 def cache_ls(json: JsonOption = False) -> None:
     """List everything resolved so far."""
     cache = Cache.default()
-    entries = []
-    for meta_file in sorted((cache.root / "bin").glob("*/meta.json")):
-        try:
-            entries.append(jsonlib.loads(meta_file.read_text()))
-        except (OSError, jsonlib.JSONDecodeError):
-            continue
+    found = cache_module.entries(cache)
+    users = _cache_users(cache)
 
     if json:
-        console.print_json(jsonlib.dumps(entries))
+        console.print_json(
+            jsonlib.dumps(
+                [
+                    {**entry.meta, "size": entry.size, "used_by": users.get(entry.key, [])}
+                    for entry in found
+                ]
+            )
+        )
         return
-    if not entries:
+    if not found:
         console.print("[dim]nothing resolved yet[/dim]")
         return
 
@@ -164,55 +167,126 @@ def cache_ls(json: JsonOption = False) -> None:
     table.add_column("VERSION", style="bold")
     table.add_column("KIND")
     table.add_column("SIZE", justify="right")
+    table.add_column("USED BY")
     table.add_column("SOURCE", overflow="fold")
-    for entry in sorted(entries, key=lambda item: item.get("version") or ""):
+    for entry in sorted(found, key=lambda item: item.meta.get("version") or ""):
         table.add_row(
-            entry.get("version") or "unknown",
-            entry.get("kind", ""),
-            _human_size(_entry_size(cache, entry)),
-            entry.get("source", ""),
+            escape(entry.label),
+            entry.meta.get("kind", ""),
+            _human_size(entry.size if entry.downloaded else 0),
+            ", ".join(users.get(entry.key, [])),
+            escape(entry.meta.get("source", "")),
         )
     console.print(table)
-    console.print(f"[dim]{cache.root}[/dim]")
+    console.print(f"[dim]{escape(str(cache.root))}[/dim]")
 
 
 @cache_app.command("rm")
 def cache_rm(
-    which: Annotated[str, typer.Argument(help="Version or source substring to remove.")],
+    which: Annotated[
+        str | None, typer.Argument(help="Version or source substring to remove.")
+    ] = None,
+    all_builds: Annotated[
+        bool, typer.Option("--all", help="Every build chlab downloaded or unpacked.")
+    ] = False,
+    in_use: Annotated[
+        bool,
+        typer.Option(
+            "--in-use",
+            help="Also remove builds instances run on; they cannot start again until relaunched.",
+        ),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
 ) -> None:
-    """Remove one cached artifact, so a bad download can be re-fetched on its own."""
-    cache = Cache.default()
-    removed = []
-    for meta_file in sorted((cache.root / "bin").glob("*/meta.json")):
-        try:
-            entry = jsonlib.loads(meta_file.read_text())
-        except (OSError, jsonlib.JSONDecodeError):
-            continue
-        if which not in (entry.get("version") or "") and which not in entry.get("source", ""):
-            continue
-        key = meta_file.parent.name
-        for directory in (cache.bin_dir(key), cache.artifact_dir(key)):
-            shutil.rmtree(directory, ignore_errors=True)
-        removed.append(entry.get("version") or key)
+    """Remove cached builds: one, by version or source, or --all of them.
 
-    if not removed:
-        _fail(SpecError(f"nothing cached matches {which!r}; see `chlab cache ls`"))
-    console.print(f"removed {', '.join(removed)}")
+    Only what chlab downloaded or unpacked goes. A local binary or package you passed is never
+    copied into the cache, so it is never touched, and Docker images stay in Docker.
+    """
+    if (which is None) == (not all_builds):
+        _fail(SpecError("give a version or source to remove, or --all"))
+    cache = Cache.default()
+    found = cache_module.entries(cache)
+    if all_builds:
+        chosen = [entry for entry in found if entry.downloaded]
+        if not chosen:
+            console.print("[dim]no downloaded builds in the cache[/dim]")
+            return
+    else:
+        chosen = [
+            entry
+            for entry in found
+            if which in (entry.meta.get("version") or "") or which in entry.meta.get("source", "")
+        ]
+        if not chosen:
+            _fail(SpecError(f"nothing cached matches {which!r}; see `chlab cache ls`"))
+    _remove_entries(cache, chosen, in_use=in_use, confirm=all_builds and not yes)
 
 
 @cache_app.command("clear")
 def cache_clear(
+    in_use: Annotated[
+        bool,
+        typer.Option(
+            "--in-use",
+            help="Also remove builds instances run on; they cannot start again until relaunched.",
+        ),
+    ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
 ) -> None:
-    """Delete all downloaded artifacts and extracted binaries."""
-    root = Cache.default().root
-    if not root.exists():
+    """Delete everything chlab put in the cache: builds, commit lookups, Spark jars.
+
+    Anything else in the cache directory stays, as do your own binaries and packages.
+    """
+    cache = Cache.default()
+    found = cache_module.entries(cache)
+    other = [cache.root / name for name in cache_module.OTHER_DIRS if (cache.root / name).is_dir()]
+    if not found and not other:
         console.print("[dim]cache is already empty[/dim]")
         return
-    if not yes:
-        typer.confirm(f"Delete {root}?", abort=True)
-    shutil.rmtree(root)
-    console.print(f"removed {root}")
+    kept = _remove_entries(cache, found, in_use=in_use, confirm=not yes, extra=other)
+    if kept:
+        return  # builds are still there; so is the cache
+    for directory in cache_module.remove_other(cache):
+        console.print(f"removed {escape(str(directory))}")
+
+
+def _remove_entries(
+    cache: Cache,
+    chosen: list,
+    *,
+    in_use: bool,
+    confirm: bool,
+    extra: list[Path] | None = None,
+) -> list:
+    """Remove ``chosen``, except builds an instance runs on unless ``in_use``. Returns those kept."""
+    users = _cache_users(cache)
+    kept = [entry for entry in chosen if entry.key in users and not in_use]
+    going = [entry for entry in chosen if entry not in kept]
+
+    if confirm and (going or extra):
+        size = sum(entry.size for entry in going)
+        what = f"{len(going)} build(s), {_human_size(size) if size else '0 B'}"
+        if extra:
+            what += " and " + ", ".join(path.name for path in extra)
+        typer.confirm(f"Remove {what} from {cache.root}?", abort=True)
+
+    for entry in going:
+        cache_module.remove(entry)
+        note = f", used by {', '.join(users[entry.key])}" if entry.key in users else ""
+        console.print(f"removed {escape(entry.label)} ({_human_size(entry.size)}){escape(note)}")
+    for entry in kept:
+        console.print(
+            f"[yellow]kept {escape(entry.label)}[/yellow]: {escape(', '.join(users[entry.key]))} "
+            "runs on it. `chlab rm` the instance first, or pass --in-use"
+        )
+    return kept
+
+
+def _cache_users(cache: Cache) -> dict[str, list[str]]:
+    instances = Registry().instances_dir
+    files = sorted(instances.glob("*/docker-compose.yml")) if instances.is_dir() else []
+    return cache_module.in_use(cache, files)
 
 
 # --- lifecycle ---------------------------------------------------------------------------
@@ -1696,26 +1770,6 @@ def _cell(value) -> str:
     if isinstance(value, (dict, list)):
         return jsonlib.dumps(value)
     return str(value)
-
-
-def _entry_size(cache: Cache, entry: dict) -> int:
-    key = None
-    for meta_file in (cache.root / "bin").glob("*/meta.json"):
-        if meta_file.parent.name and entry.get("source") and meta_file.is_file():
-            try:
-                if jsonlib.loads(meta_file.read_text()).get("source") == entry["source"]:
-                    key = meta_file.parent.name
-                    break
-            except (OSError, jsonlib.JSONDecodeError):
-                continue
-    if key is None:
-        return 0
-    total = 0
-    for directory in (cache.bin_dir(key), cache.artifact_dir(key)):
-        for path in directory.rglob("*"):
-            if path.is_file():
-                total += path.stat().st_size
-    return total
 
 
 def _human_size(size: int) -> str:

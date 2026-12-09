@@ -98,8 +98,17 @@ version is detected by asking the binary itself, not by parsing a tag.
 
 ```bash
 chlab resolve <source>          # just resolve and print the path + version
-chlab cache ls                  # everything resolved so far
+chlab cache ls                  # everything resolved so far, with size and the instances using it
+chlab cache rm 92921ad          # one build, by version or a piece of its source
+chlab cache rm --all            # every build chlab downloaded or unpacked
+chlab cache clear               # that, plus commit lookups and Spark jars
 ```
+
+Removing only ever deletes what chlab made: its own directories in the cache, by name. A local
+binary or package you pass is used where it lies and never copied in, so it is never touched;
+Docker images stay in Docker; other files in the cache directory stay. Builds an instance runs
+on are kept, since it could not start again without them: `chlab rm` the instance first, or pass
+`--in-use`.
 
 ## Commands
 
