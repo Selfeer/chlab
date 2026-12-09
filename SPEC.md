@@ -215,6 +215,15 @@ API same-origin. The API runs SQL and deletes clusters, so it answers only on lo
 The SQL editor's Ace build is vendored rather than loaded from a CDN, which also makes the UI
 work offline.
 
+**Commit sources.** `--clickhouse <sha>` resolves to a URL and from there on is a URL source:
+same download, cache entry and untrusted version probe as pasting the link. The lookup needs
+the PR, from GitHub's public `commits/<sha>/pulls`, and the full SHA, from a prefix listing of
+the bucket, so a short SHA costs one GitHub request and no `gh` dependency. PR `0`, where CI
+files branch pushes, is tried after the commit's PRs. The answer is cached per SHA and host
+architecture. Fork PRs, whose builds are GitHub Actions artifacts behind a login, are reported
+rather than fetched. A bare hex string is a commit, not a relative path: a file with such a name
+is unlikely, and `./name` still reaches it.
+
 ## Reproduction toolkit
 
 **Status: in progress.**

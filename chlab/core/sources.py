@@ -7,6 +7,7 @@ A source string is one of:
     https://example.com/clickhouse
     /usr/bin/clickhouse
     ./builds/clickhouse-common-static.tgz
+    commit://0743a3dd7a                (or just 0743a3dd7a: a CI build of that commit)
 
 ``url://`` is accepted as an alias for ``https://`` and ``file://`` for a local path, matching
 the conventions used by Altinity's clickhouse-regression suite.
@@ -25,6 +26,9 @@ from .errors import ChlabError
 DOCKER_PREFIX = "docker://"
 URL_ALIAS_PREFIX = "url://"
 FILE_PREFIX = "file://"
+COMMIT_PREFIX = "commit://"
+#: A bare argument of this shape is a commit, not a path; write ``./abc1234`` for a file.
+_COMMIT = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 #: Suffixes we know how to unpack, longest first so ``.tar.gz`` wins over ``.gz``.
 PACKAGE_SUFFIXES = (".tar.gz", ".deb", ".tgz", ".rpm")
@@ -34,6 +38,8 @@ class SourceKind(enum.StrEnum):
     DOCKER = "docker"
     URL = "url"
     PATH = "path"
+    #: An Altinity/ClickHouse commit, resolved to its CI build; see ``chlab.core.commits``.
+    COMMIT = "commit"
 
 
 class ArtifactType(enum.StrEnum):
@@ -95,6 +101,15 @@ def parse_source(raw: str) -> Source:
         if not image:
             raise UnsupportedSource(f"{raw!r} has no image reference after docker://")
         return Source(raw, SourceKind.DOCKER, image, ArtifactType.IMAGE)
+
+    if text.startswith(COMMIT_PREFIX) or _COMMIT.match(text):
+        sha = text.removeprefix(COMMIT_PREFIX).lower()
+        if not _COMMIT.match(sha):
+            raise UnsupportedSource(
+                f"{raw!r} is not a commit: expected 7 to 40 hexadecimal digits after commit://"
+            )
+        # The package CI uploads; which one, and its URL, are found at resolve time.
+        return Source(raw, SourceKind.COMMIT, sha, ArtifactType.DEB)
 
     if text.startswith(URL_ALIAS_PREFIX):
         text = "https://" + text[len(URL_ALIAS_PREFIX) :]

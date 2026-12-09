@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cache import Cache, cache_key
+from .commits import find_build
 from .download import ChecksumError, ProgressCallback, copy_local, download, verify_sha256
 from .errors import ChlabError
 from .sources import ArtifactType, Source, SourceKind, parse_source, version_from_image_tag
@@ -72,8 +73,13 @@ def resolve(
     """
     source = parse_source(raw)
     cache = cache or Cache.default()
-    key = cache_key(source)
     notify = on_event or (lambda _message: None)
+    if source.kind is SourceKind.COMMIT:
+        build = find_build(source.value, cache=cache, force=force, notify=notify)
+        notify(f"{build.describe}: {build.url}")
+        # From here on it is that URL, sharing its cache entry, but still named as given.
+        source = Source(raw, SourceKind.URL, build.url, ArtifactType.DEB)
+    key = cache_key(source)
 
     if source.kind is SourceKind.URL and source.value.startswith("http://"):
         notify(

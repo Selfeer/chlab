@@ -69,8 +69,29 @@ something you'll remember.
 | `https://…/clickhouse` | downloaded raw binary, same |
 | `/path/to/clickhouse` | used in place — tracks a live build tree |
 | `/path/to/pkg.deb` | unpacked, same |
+| `commit://0743a3d` or just `0743a3d` | the CI build of that Altinity/ClickHouse commit: its `clickhouse-common-static` `.deb` |
 
 `url://` is an alias for `https://`, `file://` for a local path.
+
+### Builds by commit
+
+A commit SHA, full or at least 7 characters, saves looking up the package link. chlab asks
+GitHub which PR the commit belongs to and picks the `clickhouse-common-static` `.deb` that PR's
+CI uploaded for it: from `build_amd_release`, or `build_arm_release` on an arm64 host. Branch
+pushes outside a PR work too. Testing a fix before and after is two commits:
+
+```bash
+chlab up -c 0743a3d                      # instance named 0743a3d
+chlab up -c 5d2e6b1                      # the base, side by side
+chlab repro run repro/my-finding -c <fix sha> --compare <base sha>
+```
+
+- The lookup uses GitHub's API without a login, which allows 60 requests an hour. A commit is
+  looked up once and then remembered in the cache; `--force-resolve` looks again.
+- A bare hex string is read as a commit, not a file. Write `./0743a3d` for a file of that name.
+- Quote a SHA in `repro.yaml` (`clickhouse: "0743a3d"`): YAML reads `1234567` as a number.
+- PRs from forks are not covered. Their CI keeps builds as GitHub Actions artifacts, which need
+  a login to download; chlab says so and you pass the downloaded binary's path instead.
 
 Resolved artifacts are cached under `~/.cache/chlab`, so re-running a source is instant. The
 version is detected by asking the binary itself, not by parsing a tag.

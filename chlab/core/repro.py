@@ -197,6 +197,12 @@ def load(directory: Path) -> Repro:
             f"{config_path}: unknown key(s) {', '.join(unknown)}; "
             f"expected some of {', '.join(sorted(SPEC_KEYS))}"
         )
+    for key in ("clickhouse", "compare"):
+        value = config.get(key)
+        if value is not None and not isinstance(value, str):
+            # A short SHA of digits reads as a number, and one with a leading 0 as octal, so
+            # turning it back into text could name a different commit.
+            raise ReproError(f'{config_path}: {key} must be text; quote it: {key}: "{value}"')
 
     steps = tuple(
         parse_step(path)

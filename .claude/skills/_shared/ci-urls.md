@@ -34,6 +34,9 @@ done
 ```
 
 Pass a URL straight to `chlab resolve`, `chlab up -c` or `clickhouse:` in `repro.yaml`.
+Or skip the listing: `chlab up -c <sha>` (or `commit://<sha>`) finds the same
+`clickhouse-common-static` `.deb` from the commit alone. In `repro.yaml`, quote it:
+`clickhouse: "<sha>"`.
 
 ## GitHub Actions artifacts: PRs from forks
 

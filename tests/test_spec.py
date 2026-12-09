@@ -153,6 +153,8 @@ def test_accepts_catalog_database_with_its_catalog():
         ("docker://altinityinfra/clickhouse-server:1984-26.3.12.20001.x", "ch-26-3-12-20001"),
         ("https://host/clickhouse-common-static_26.3.17.20001.alt_amd64.deb", "ch-26-3-17-20001"),
         ("/usr/bin/clickhouse", "clickhouse"),
+        ("0743A3DD7A10F49EDBCC9AFDCD2C5B863CC8A5BD", "0743a3dd7a"),
+        ("commit://0743a3d", "0743a3d"),
     ],
 )
 def test_suggest_name_prefers_versions(source, expected):

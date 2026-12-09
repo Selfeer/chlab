@@ -335,6 +335,7 @@ def validate_setting_key(key: str) -> str:
 
 
 _VERSION_IN_TEXT = re.compile(r"\d+\.\d+\.\d+(?:\.\d+)?")
+_COMMIT_SOURCE = re.compile(r"^(?:commit://)?([0-9a-fA-F]{7,40})$")
 
 
 def suggest_name(source: str, *, taken: set[str] | None = None) -> str:
@@ -344,8 +345,12 @@ def suggest_name(source: str, *, taken: set[str] | None = None) -> str:
     becomes ``ch-26-3-12-20001``. Anything else falls back to its sanitised basename.
     """
     taken = taken or set()
+    commit = _COMMIT_SOURCE.match(source.strip())
     match = _VERSION_IN_TEXT.search(source)
-    if match:
+    if commit:
+        # Before and after a fix are usually the same version: the SHA tells them apart.
+        base = commit.group(1).lower()[:10]
+    elif match:
         base = "ch-" + match.group(0).replace(".", "-")
     else:
         tail = source.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]

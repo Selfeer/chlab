@@ -88,3 +88,29 @@ def test_rejects_rpm_for_now(raw):
 )
 def test_version_from_image_tag(image, expected):
     assert version_from_image_tag(image) == expected
+
+
+@pytest.mark.parametrize(
+    "raw, sha",
+    [
+        ("commit://0743A3D", "0743a3d"),
+        ("0743a3dd7a10f49edbcc9afdcd2c5b863cc8a5bd", "0743a3dd7a10f49edbcc9afdcd2c5b863cc8a5bd"),
+        ("1234567", "1234567"),
+    ],
+)
+def test_commits_are_sources(raw, sha):
+    source = parse_source(raw)
+    assert source.kind is SourceKind.COMMIT
+    assert source.value == sha
+    assert source.raw == raw
+
+
+@pytest.mark.parametrize("raw", ["./0743a3d", "abc12", "0743a3dg"])
+def test_only_bare_hex_of_commit_length_is_a_commit(raw):
+    assert parse_source(raw).kind is SourceKind.PATH
+
+
+@pytest.mark.parametrize("raw", ["commit://", "commit://xyz", "commit://abc12"])
+def test_rejects_malformed_commits(raw):
+    with pytest.raises(UnsupportedSource, match="hexadecimal"):
+        parse_source(raw)

@@ -131,6 +131,8 @@ def test_repro_yaml_maps_onto_the_cluster_spec(tmp_path: Path):
         ("grants: ['ghost:SELECT ON *.*']\n", "not in users"),
         ("- a list\n", "mapping"),
         ("shards: [\n", "not valid YAML"),
+        ("clickhouse: 1234567\n", "quote it"),
+        ("compare: 0123456\n", "quote it"),
     ],
 )
 def test_bad_repro_yaml_fails_before_anything_launches(tmp_path: Path, yaml_text, message):

@@ -32,6 +32,7 @@ from .core.query import QueryError, QueryResult
 from .core.registry import Registry
 from .core.resolve import Resolved, resolve
 from .core.runtime import InstanceStatus, Runtime
+from .core.sources import SourceKind, parse_source
 from .core.spec import (
     DEFAULT_BUCKET,
     ClusterSpec,
@@ -89,7 +90,8 @@ def resolve_command(
         str,
         typer.Argument(
             metavar="SOURCE",
-            help="docker:// image, http(s) URL, .deb/.tgz package, or path to a binary.",
+            help="docker:// image, http(s) URL, .deb/.tgz package, path to a binary, or an "
+            "Altinity/ClickHouse commit SHA (commit://SHA) to fetch its CI build.",
         ),
     ],
     version: Annotated[
@@ -122,6 +124,8 @@ def resolve_command(
 
     table = _kv_table()
     table.add_row("source", resolved.source.raw)
+    if parse_source(resolved.source.raw).kind is SourceKind.COMMIT:
+        table.add_row("package", resolved.source.value)
     table.add_row("version", resolved.version or "unknown")
     if resolved.docker_image:
         table.add_row("image", resolved.docker_image)
@@ -220,7 +224,8 @@ def up_command(
         typer.Option(
             "--clickhouse",
             "-c",
-            help="docker:// image, http(s) URL, .deb/.tgz package, or path to a binary. "
+            help="docker:// image, http(s) URL, .deb/.tgz package, path to a binary, or an "
+            "Altinity/ClickHouse commit SHA (commit://SHA) to fetch its CI build. "
             "Optional with a profile saved --with-build.",
         ),
     ] = None,
