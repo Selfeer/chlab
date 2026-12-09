@@ -126,14 +126,61 @@ def find_build(
             "the binary with `gh run download` and pass its path"
         )
     if pulls:
-        raise CommitError(
-            f"no CI build of commit {ref} was found under PR "
-            f"{', '.join(str(number) for number, _ in pulls)}; CI may not have run on it"
-        )
+        raise CommitError(_not_built(ref, [pr for pr in candidates if pr != NO_PR]))
     raise CommitError(
         f"no CI build of commit {ref} was found: it is not in any open or merged PR of "
         f"{REPOSITORY}, nor among branch builds. Check the SHA, or pass the package URL"
     )
+
+
+#: How many built commits the error lists, newest first.
+SUGGESTIONS = 5
+
+
+def _not_built(ref: str, prs: list[int]) -> str:
+    """Why a commit of a PR has no build, and which commits of that PR do."""
+    lines = [
+        f"CI did not build commit {ref}. It usually builds only the newest commit of a "
+        "push, so one pushed together with later commits has no build of its own."
+    ]
+    for pr in prs:
+        built = _built_commits(pr)
+        if not built:
+            lines.append(f"PR {pr} has no builds at all yet.")
+            continue
+        lines.append(f"Commits of PR {pr} that were built, newest first:")
+        for sha, message in built[:SUGGESTIONS]:
+            lines.append(f"  {sha[:10]}  {message}".rstrip())
+        if len(built) > SUGGESTIONS:
+            lines.append(f"  … and {len(built) - SUGGESTIONS} older")
+    lines.append("Pass one of those, or build the commit yourself and pass the binary's path.")
+    return "\n".join(lines)
+
+
+def _built_commits(pr: int) -> list[tuple[str, str]]:
+    """Commits of ``pr`` that CI ran on, newest first, with their subject lines.
+
+    CI keeps ``PRs/<pr>/commits.json``, oldest first, beside one directory per commit it ran
+    on. The directories are what count; the file only adds order and messages.
+    """
+    shas = [
+        prefix.split("/")[2]
+        for prefix in _list(f"PRs/{pr}/", delimiter="/")[1]
+        if re.fullmatch(r"[0-9a-f]{40}", prefix.split("/")[2])
+    ]
+    try:
+        recorded = json.loads(_get(f"{BUCKET_URL}/PRs/{pr}/commits.json"))
+        messages = {
+            str(entry["sha"]): str(entry.get("message") or "").splitlines()[0][:72]
+            if entry.get("message")
+            else ""
+            for entry in recorded
+        }
+    except (urllib.error.HTTPError, CommitError, ValueError, KeyError, TypeError):
+        messages = {}
+    ordered = [sha for sha in messages if sha in shas]
+    ordered += [sha for sha in shas if sha not in messages]
+    return [(sha, messages.get(sha, "")) for sha in reversed(ordered)]
 
 
 def _pull_requests(ref: str) -> list[tuple[int, str | None]]:

@@ -14,6 +14,7 @@ from functools import lru_cache
 from . import compose, configgen, seed
 from . import services as companions
 from .cache import Cache
+from .download import ProgressCallback
 from .errors import ChlabError
 from .image import ensure_base_image
 from .ports import allocate_block
@@ -94,6 +95,7 @@ class Runtime:
         sha256: str | None = None,
         trust_local: bool = True,
         on_event: EventCallback | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> InstanceStatus:
         """Resolve, generate, launch, wait, and initialise.
 
@@ -118,6 +120,7 @@ class Runtime:
             trust_local=trust_local,
             cache=self.cache,
             on_event=notify,
+            on_progress=on_progress,
         )
         spec = spec.with_version(resolved.version)
 

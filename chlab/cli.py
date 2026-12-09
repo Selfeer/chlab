@@ -23,6 +23,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 from .core import confine
 from .core import profiles as profiles_module
@@ -391,6 +392,7 @@ def up_command(
                 recreate=recreate,
                 sha256=sha256,
                 on_event=report.event,
+                on_progress=report.progress,
             )
         except ChlabError as failure:
             _fail(failure)
@@ -1538,6 +1540,22 @@ class _Report:
         self._progress.stop()
 
 
+def _downloading(task) -> bool:
+    return task.total is not None or task.completed > 0
+
+
+class _DownloadColumn(DownloadColumn):
+    """Bytes so far, shown only while something downloads: "0/? bytes" reads as stuck."""
+
+    def render(self, task):
+        return super().render(task) if _downloading(task) else Text("")
+
+
+class _SpeedColumn(TransferSpeedColumn):
+    def render(self, task):
+        return super().render(task) if _downloading(task) else Text("")
+
+
 class _ProgressContext:
     def __init__(self, disabled: bool = False, description: str = "working"):
         self._description = description
@@ -1545,8 +1563,8 @@ class _ProgressContext:
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
             BarColumn(),
-            DownloadColumn(),
-            TransferSpeedColumn(),
+            _DownloadColumn(),
+            _SpeedColumn(),
             console=console,
             transient=True,
             disable=disabled,

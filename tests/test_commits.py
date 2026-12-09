@@ -29,10 +29,18 @@ def pull(number: int, repo: str | None = REPO) -> dict:
 class FakeNetwork:
     """GitHub's ``commits/<sha>/pulls`` and the bucket's ``ListObjectsV2``, from a key list."""
 
-    def __init__(self, keys: list[str], pulls: list[dict] | None = None, status: int = 200):
+    def __init__(
+        self,
+        keys: list[str],
+        pulls: list[dict] | None = None,
+        status: int = 200,
+        recorded: dict[int, list[dict]] | None = None,
+    ):
         self.keys = keys
         self.pulls = pulls or []
         self.status = status
+        #: ``PRs/<pr>/commits.json`` contents, by PR.
+        self.recorded = recorded or {}
         self.requests: list[str] = []
 
     def __call__(self, url: str, *, accept: str | None = None) -> str:
@@ -41,6 +49,12 @@ class FakeNetwork:
             if self.status != 200:
                 raise urllib.error.HTTPError(url, self.status, "no", {}, io.BytesIO())
             return json.dumps(self.pulls)
+        path = urllib.parse.urlsplit(url).path
+        if path.endswith("/commits.json"):
+            pr = int(path.split("/")[2])
+            if pr not in self.recorded:
+                raise urllib.error.HTTPError(url, 403, "no", {}, io.BytesIO())
+            return json.dumps(self.recorded[pr])
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
         prefix, delimiter = query["prefix"], query.get("delimiter")
         matching = [key for key in self.keys if key.startswith(prefix)]
@@ -69,8 +83,8 @@ def build_keys(pr: int, sha: str = SHA, job: str = "build_amd_release") -> list[
 
 @pytest.fixture
 def network(monkeypatch):
-    def install(keys, pulls=None, status=200) -> FakeNetwork:
-        fake = FakeNetwork(keys, pulls, status)
+    def install(keys, pulls=None, status=200, recorded=None) -> FakeNetwork:
+        fake = FakeNetwork(keys, pulls, status, recorded)
         monkeypatch.setattr(commits, "_get", fake)
         return fake
 
@@ -121,6 +135,35 @@ def test_a_build_not_uploaded_yet_says_so(network, cache: Cache):
     network([f"PRs/2074/{SHA}/config_workflow/job.log"], [pull(2074)])
     with pytest.raises(CommitError, match="still be running"):
         find_build(SHA, cache=cache)
+
+
+def test_an_unbuilt_commit_lists_the_commits_of_its_pr_that_were_built(network, cache: Cache):
+    older, newer = "a" * 40, "b" * 40
+    network(
+        build_keys(2977, sha=older) + build_keys(2977, sha=newer) + ["PRs/2977/32297501840/x"],
+        [pull(2977)],
+        recorded={
+            2977: [{"sha": older, "message": "first\nbody"}, {"sha": newer, "message": "second"}]
+        },
+    )
+    with pytest.raises(CommitError) as failure:
+        find_build("189feba", cache=cache)
+    message = str(failure.value)
+    assert "newest commit of a push" in message
+    assert message.index(f"{newer[:10]}  second") < message.index(f"{older[:10]}  first")
+    assert "body" not in message and "3229750184" not in message
+
+
+def test_built_commits_are_listed_without_commits_json(network, cache: Cache):
+    network(build_keys(2977), [pull(2977)])
+    with pytest.raises(CommitError, match=SHA[:10]):
+        find_build("189feba", cache=cache)
+
+
+def test_a_pr_without_builds_says_so(network, cache: Cache):
+    network([], [pull(2977)])
+    with pytest.raises(CommitError, match="PR 2977 has no builds at all yet"):
+        find_build("189feba", cache=cache)
 
 
 def test_fork_prs_point_at_github_artifacts(network, cache: Cache):

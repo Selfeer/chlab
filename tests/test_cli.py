@@ -76,6 +76,29 @@ def _stub_status(name: str):
     return InstanceStatus(spec=spec, topology=build_topology(spec), services=())
 
 
+def test_up_reports_download_progress(monkeypatch):
+    """Without it the bar sat at "0/? bytes" through a whole download, as if stuck."""
+    seen = captured_spec(monkeypatch)
+    invoke("up", "-c", "/bin/clickhouse", "-n", "lab")
+    assert callable(seen["kwargs"]["on_progress"])
+
+
+def test_up_resolves_with_the_progress_callback(monkeypatch, tmp_path):
+    from chlab.core import runtime as runtime_module
+
+    progress = []
+
+    def fake_resolve(raw, **kwargs):
+        kwargs["on_progress"](5, 10)
+        raise runtime_module.ChlabError("stop after resolving")
+
+    monkeypatch.setattr(runtime_module, "resolve", fake_resolve)
+    runtime = Runtime(Registry(tmp_path / "state"))
+    with pytest.raises(runtime_module.ChlabError, match="stop after resolving"):
+        runtime.up(ClusterSpec(name="lab", source="/x"), on_progress=lambda *a: progress.append(a))
+    assert progress == [(5, 10)]
+
+
 def test_up_builds_the_requested_topology(monkeypatch):
     seen = captured_spec(monkeypatch)
     result = invoke("up", "-c", "/bin/clickhouse", "-n", "lab", "-s", "3", "-r", "2", "-k", "3")
